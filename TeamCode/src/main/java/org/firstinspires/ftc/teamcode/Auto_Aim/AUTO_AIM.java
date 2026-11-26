@@ -1,0 +1,157 @@
+package org.firstinspires.ftc.teamcode.Auto_Aim;
+
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
+import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.util.ElapsedTime;
+
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
+import org.firstinspires.ftc.robotcore.external.navigation.Position;
+
+@TeleOp
+public class AUTO_AIM extends LinearOpMode {
+    DcMotor FL,FR,BL,BR;
+    DcMotor turret;
+    GoBildaPinpointDriver pinpointDriver;
+    double x=0,y=0,heading=0;
+    private final Position cameraPosition = new Position(DistanceUnit.INCH, 0, 0, 0, 0);
+    /// ===== 砲台PD參數 (goBILDA 312RPM, 537.7 TPR, 齒輪比 5.0)、場地Hive參數(X=60,Y=60) =====
+    final double TicksPerRevolution = 537.7; ///馬達TPR
+    final double GearRatio = 5.0; ///齒輪比
+    final double TICKS_PER_DEGREE = TicksPerRevolution * GearRatio / 360; ///PID公式解
+    final double MIN_ANGLE = -170 ; ///
+    final double MAX_ANGLE = 170 ; ///
+    final double GOAL_Y= 60.0, GOAL_X = 60.0; ///hive目標座標
+    double kP = 0.025;  ///
+    double kD = 0.0015;///
+    double targetTurretAngle = 0.0;///
+    double currentTurretAngle = 0.0;///
+    double lastError = 0.0;///
+    ElapsedTime pidTimer = new ElapsedTime();
+
+    private void init_turret(){
+        //TODO:初始化旋轉馬達
+        turret = hardwareMap.get(DcMotor.class, "turret");
+        turret.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+        turret.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);//Using的話會跟內建PID打架
+        turret.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        //turret.setDirection(DcMotor.Direction.REVERSE);
+        pidTimer.reset();
+    }
+
+    public void init (HardwareMap hwM){
+        FL=hwM.get(DcMotor.class,"FL");
+        FR=hwM.get(DcMotor.class,"FR");
+        BL=hwM.get(DcMotor.class,"BL");
+        BR=hwM.get(DcMotor.class,"BR");
+
+        FR.setDirection(DcMotorSimple.Direction.REVERSE);
+        BR.setDirection(DcMotorSimple.Direction.REVERSE);
+    }
+
+    public void reset(){
+        pinpointDriver.resetPosAndIMU();
+        sleep(300);
+    }
+
+    public void init_odo(){
+        pinpointDriver=hardwareMap.get(GoBildaPinpointDriver.class,"pinpoint");
+        pinpointDriver.setOffsets(0,0, DistanceUnit.INCH);
+        pinpointDriver.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
+        pinpointDriver.setEncoderDirections(
+                GoBildaPinpointDriver.EncoderDirection.FORWARD,
+                GoBildaPinpointDriver.EncoderDirection.FORWARD
+        );
+        pinpointDriver.setPosition(new Pose2D(DistanceUnit.INCH,0,0,AngleUnit.DEGREES,0));
+        reset();
+    }
+
+    public void Math_Odo(){
+        pinpointDriver.update();
+        Pose2D pose2D = pinpointDriver.getPosition();
+        x=pose2D.getX(DistanceUnit.INCH);
+        y=pose2D.getY(DistanceUnit.INCH);
+        heading=pose2D.getHeading(AngleUnit.DEGREES);
+    }
+
+    public void drive(){
+        double y = -gamepad1.left_stick_y; // 前後運動 (搖桿推前為負值，故加負號)
+        double x = gamepad1.left_stick_x;  // 左右平移
+        double rx = gamepad1.right_stick_x; // 原地旋轉
+
+        // 結合 Math_Odo() 的 heading 做絕對座標轉換
+        double botHeading = Math.toRadians(heading);
+        double rotX = x * Math.cos(-botHeading) - y * Math.sin(-botHeading);
+        double rotY = x * Math.sin(-botHeading) + y * Math.cos(-botHeading);
+
+        rotX = rotX * 1.1; // 乘以1.1修正麥克納姆輪側滑損耗
+
+        double denominator = Math.max(Math.abs(rotY) + Math.abs(rotX) + Math.abs(rx), 1.0);
+        double frontLeftPower  = (rotY + rotX + rx) / denominator;
+        double backLeftPower   = (rotY - rotX + rx) / denominator;
+        double frontRightPower = (rotY - rotX - rx) / denominator;
+        double backRightPower  = (rotY + rotX - rx) / denominator;
+
+        FL.setPower(frontLeftPower);
+        BL.setPower(backLeftPower);
+        FR.setPower(frontRightPower);
+        BR.setPower(backRightPower);
+    }
+    private void turret_PD (double targetDeg){
+        // 1. 軟限位保護：防止目標角度超出機構範圍
+        targetDeg = Math.max(MIN_ANGLE, Math.min(MAX_ANGLE, targetDeg));
+
+        // 2. 計算目前角度與 dt
+        currentTurretAngle = turret.getCurrentPosition() / TICKS_PER_DEGREE;
+        double dt = pidTimer.seconds();
+        pidTimer.reset();
+        if (dt <= 0) return;
+
+        // 3. PD 運算
+        double error = targetDeg - currentTurretAngle;
+        double derivative = (error - lastError) / dt;
+        lastError = error;
+
+        double power = (kP * error) + (kD * derivative);
+
+        // 4. 限制輸出電力在 [-1.0, 1.0]
+        power = Math.max(-1.0, Math.min(1.0, power));
+        turret.setPower(power);
+    }
+    private double calcTurretTarget() {
+        // 場地座標系下，車子指向目標的角度
+        double fieldAngle = Math.toDegrees(Math.atan2(GOAL_Y - y, GOAL_X - x));
+        // 扣掉車頭朝向，得到砲台相對車身的角度
+        double rel = fieldAngle - heading;
+        // 正規化到 [-180, 180]
+        while (rel > 180)  rel -= 360;
+        while (rel < -180) rel += 360;
+        return rel;
+    }
+
+    @Override
+    public void runOpMode(){
+        init(hardwareMap);
+        init_odo();
+        init_turret();
+        waitForStart();
+        pidTimer.reset();
+        while(opModeIsActive()){
+            Math_Odo();
+            drive();
+            targetTurretAngle = calcTurretTarget();
+            turret_PD(targetTurretAngle);
+
+            telemetry.addData("X / Y / H", "%.1f, %.1f, %.1f", x, y, heading);
+            telemetry.addData("Target Angle","%.2f",targetTurretAngle);
+            telemetry.addData("Current Angle","%.2f",currentTurretAngle);
+            telemetry.addData("Error", "%.2f", targetTurretAngle - currentTurretAngle);
+            telemetry.update();
+        }
+    }
+}

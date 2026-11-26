@@ -12,9 +12,11 @@ import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 @TeleOp(name="TEAMOP")
 public class Pinpoint_Test extends LinearOpMode {
     DcMotor BL,BR,FL,FR;
+    DcMotor turret_Motor;
     public GoBildaPinpointDriver odo;
 
     public double x = 0, y = 0, heading = 0;
+
 
     public void init_pinpoint() {
         // 讀取在 Robot Configuration 裡設定名稱為 "pinpoint" 的裝置
@@ -43,7 +45,6 @@ public class Pinpoint_Test extends LinearOpMode {
     public void update() {
         // 觸發 Pinpoint 讀取與計算
         odo.update();
-
         // 提取計算好的場地絕對座標
         Pose2D pose = odo.getPosition();
         x = pose.getX(DistanceUnit.INCH);      // 轉換為 吋

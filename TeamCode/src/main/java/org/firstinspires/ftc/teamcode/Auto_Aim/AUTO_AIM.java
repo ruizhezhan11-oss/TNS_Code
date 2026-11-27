@@ -26,7 +26,9 @@ public class AUTO_AIM extends LinearOpMode {
     final double TICKS_PER_DEGREE = TicksPerRevolution * GearRatio / 360; ///PID公式解
     final double MIN_ANGLE = -170 ; ///
     final double MAX_ANGLE = 170 ; ///
-    final double GOAL_Y= 60.0, GOAL_X = 60.0; ///hive目標座標
+    final double GOAL1_Y= 60.0, GOAL1_X = 60.0; ///hive目標座標
+    final double GOAL2_Y= 80.0, GOAL2_X = 60.0; ///
+    int Aim_Mode =0;
     double kP = 0.025;  ///
     double kD = 0.0015;///
     double targetTurretAngle = 0.0;///
@@ -67,8 +69,9 @@ public class AUTO_AIM extends LinearOpMode {
                 GoBildaPinpointDriver.EncoderDirection.FORWARD,
                 GoBildaPinpointDriver.EncoderDirection.FORWARD
         );
-        pinpointDriver.setPosition(new Pose2D(DistanceUnit.INCH,0,0,AngleUnit.DEGREES,0));
         reset();
+        pinpointDriver.setPosition(new Pose2D(DistanceUnit.INCH,0,0,AngleUnit.DEGREES,0));
+
     }
 
     public void Math_Odo(){
@@ -107,7 +110,7 @@ public class AUTO_AIM extends LinearOpMode {
         targetDeg = Math.max(MIN_ANGLE, Math.min(MAX_ANGLE, targetDeg));
 
         // 2. 計算目前角度與 dt
-        currentTurretAngle = turret.getCurrentPosition() / TICKS_PER_DEGREE;
+        currentTurretAngle = turret.getCurrentPosition() / TICKS_PER_DEGREE; ///公式
         double dt = pidTimer.seconds();
         pidTimer.reset();
         if (dt <= 0) return;
@@ -124,14 +127,35 @@ public class AUTO_AIM extends LinearOpMode {
         turret.setPower(power);
     }
     private double calcTurretTarget() {
-        // 場地座標系下，車子指向目標的角度
-        double fieldAngle = Math.toDegrees(Math.atan2(GOAL_Y - y, GOAL_X - x));
-        // 扣掉車頭朝向，得到砲台相對車身的角度
-        double rel = fieldAngle - heading;
-        // 正規化到 [-180, 180]
-        while (rel > 180)  rel -= 360;
-        while (rel < -180) rel += 360;
-        return rel;
+        if(Aim_Mode == 1) {
+            // 場地座標系下，車子指向目標的角度
+            double fieldAngle = Math.toDegrees(Math.atan2(GOAL1_Y - y, GOAL1_X - x));
+            // 扣掉車頭朝向，得到砲台相對車身的角度
+            double rel = fieldAngle - heading;
+            // 正規化到 [-180, 180]
+            while (rel > 180) rel -= 360;
+            while (rel < -180) rel += 360;
+            return rel;
+        }
+        if(Aim_Mode == 2){
+            // 場地座標系下，車子指向目標的角度
+            double fieldAngle = Math.toDegrees(Math.atan2(GOAL2_Y - y, GOAL2_X - x));
+            // 扣掉車頭朝向，得到砲台相對車身的角度
+            double rel = fieldAngle - heading;
+            // 正規化到 [-180, 180]
+            while (rel > 180) rel -= 360;
+            while (rel < -180) rel += 360;
+            return rel;
+        }
+        return 0;
+    }
+    private void AimMode_Logic(){
+        if(y>60){
+            Aim_Mode = 1; //瞄準靠近Park的Hive
+        }
+        if(y<60){
+            Aim_Mode = 2; //遠離的
+        }
     }
 
     @Override
@@ -144,9 +168,11 @@ public class AUTO_AIM extends LinearOpMode {
         while(opModeIsActive()){
             Math_Odo();
             drive();
+            AimMode_Logic();
             targetTurretAngle = calcTurretTarget();
             turret_PD(targetTurretAngle);
 
+            telemetry.addData("Aim Mode","%.1f", Aim_Mode);
             telemetry.addData("X / Y / H", "%.1f, %.1f, %.1f", x, y, heading);
             telemetry.addData("Target Angle","%.2f",targetTurretAngle);
             telemetry.addData("Current Angle","%.2f",currentTurretAngle);

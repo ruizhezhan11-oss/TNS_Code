@@ -1,6 +1,8 @@
 package org.firstinspires.ftc.teamcode.Auto_Aim;
 
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
+import com.qualcomm.hardware.limelightvision.LLResult;
+import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
@@ -14,13 +16,15 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import org.firstinspires.ftc.robotcore.external.navigation.Position;
 
+import java.util.List;
+
 @TeleOp
 public class AUTO_AIM_LimeLight extends LinearOpMode {
     DcMotor FL,FR,BL,BR;
     DcMotor turret;
     GoBildaPinpointDriver pinpointDriver;
     Limelight3A Camera ;
-    double x=0,y=0,heading=0;
+    double x=66,y=-42,heading=0; //*場座標制
     private final Position cameraPosition = new Position(DistanceUnit.INCH, 0, 0, 0, 0);
     /// ===== 砲台PD參數 (goBILDA 312RPM, 537.7 TPR, 齒輪比 5.0)、場地Hive參數(X=60,Y=60) =====
     final double TicksPerRevolution = 537.7; ///馬達TPR
@@ -30,8 +34,11 @@ public class AUTO_AIM_LimeLight extends LinearOpMode {
     final double MAX_ANGLE = 170 ; ///
     final double GOAL1_Y= 60.0, GOAL1_X = 60.0; ///hive目標座標
     final double GOAL2_Y= 80.0, GOAL2_X = 60.0; ///
+    final double target_Id1 = 40 ,target_Id2 = 44; //***
+    double ID_Code = 0 , tx = 0 , ty = 0; //***
     int Aim_Mode =0;
     double kP = 0.025;  ///
+    double kI = 0.0; ///
     double kD = 0.0015;///
     double targetTurretAngle = 0.0;///
     double currentTurretAngle = 0.0;///
@@ -52,6 +59,21 @@ public class AUTO_AIM_LimeLight extends LinearOpMode {
         Camera.setPollRateHz(100);
         Camera.pipelineSwitch(0);
         Camera.start();
+    }
+    private void read_AprilTag(){
+        LLResult Limelight_result = Camera.getLatestResult();
+        if(Limelight_result !=null && Limelight_result.isValid()){
+            List<LLResultTypes.FiducialResult> fiducialResults = Limelight_result.getFiducialResults();
+            for(LLResultTypes.FiducialResult f : fiducialResults){
+                ID_Code = f.getFiducialId();
+                tx = f.getTargetXDegrees();
+                ty = f.getTargetYDegrees();
+
+                telemetry.addData("ID",ID_Code);
+                telemetry.update();
+            }
+
+        }
     }
 
     public void init (HardwareMap hwM){
@@ -118,7 +140,7 @@ public class AUTO_AIM_LimeLight extends LinearOpMode {
         targetDeg = Math.max(MIN_ANGLE, Math.min(MAX_ANGLE, targetDeg));
 
         // 2. 計算目前角度與 dt
-        currentTurretAngle = turret.getCurrentPosition() / TICKS_PER_DEGREE; ///公式
+        currentTurretAngle = turret.getCurrentPosition() / TICKS_PER_DEGREE; //
         double dt = pidTimer.seconds();
         pidTimer.reset();
         if (dt <= 0) return;
@@ -128,7 +150,7 @@ public class AUTO_AIM_LimeLight extends LinearOpMode {
         double derivative = (error - lastError) / dt;
         lastError = error;
 
-        double power = (kP * error) + (kD * derivative);
+        double power = (kP * error) + (kD * derivative);  //*Output = P + D
 
         // 4. 限制輸出電力在 [-1.0, 1.0]
         power = Math.max(-1.0, Math.min(1.0, power));

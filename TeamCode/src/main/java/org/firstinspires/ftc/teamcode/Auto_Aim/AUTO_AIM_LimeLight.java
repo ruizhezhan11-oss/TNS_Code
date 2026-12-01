@@ -14,6 +14,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
+import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 import org.firstinspires.ftc.robotcore.external.navigation.Position;
 
 import java.util.List;
@@ -26,12 +27,13 @@ public class AUTO_AIM_LimeLight extends LinearOpMode {
     Limelight3A Camera ;
     double x=66,y=-42,heading=0; //*場座標制
     private final Position cameraPosition = new Position(DistanceUnit.INCH, 0, 0, 0, 0);
-    /// ===== 砲台PD參數 (goBILDA 312RPM, 537.7 TPR, 齒輪比 5.0)、場地Hive參數(X=60,Y=60) =====
+    // ===== 砲台PD參數 (goBILDA 312RPM, 537.7 TPR, 齒輪比 5.0)、場地Hive參數(X=60,Y=60) =====
     final double TicksPerRevolution = 537.7; ///馬達TPR
     final double GearRatio = 5.0; ///齒輪比
     final double TICKS_PER_DEGREE = TicksPerRevolution * GearRatio / 360; ///PID公式解
     final double MIN_ANGLE = -170 ; ///
     final double MAX_ANGLE = 170 ; ///
+    // =====場地參數=====
     final double GOAL1_Y= 60.0, GOAL1_X = 60.0; ///hive目標座標
     final double GOAL2_Y= 80.0, GOAL2_X = 60.0; ///
     final double target_Id1 = 40 ,target_Id2 = 44; //***
@@ -58,21 +60,36 @@ public class AUTO_AIM_LimeLight extends LinearOpMode {
         Camera=hardwareMap.get(Limelight3A.class,"Camera");
         Camera.setPollRateHz(100);
         Camera.pipelineSwitch(0);
+
         Camera.start();
     }
-    private void read_AprilTag(){
-        LLResult Limelight_result = Camera.getLatestResult();
-        if(Limelight_result !=null && Limelight_result.isValid()){
-            List<LLResultTypes.FiducialResult> fiducialResults = Limelight_result.getFiducialResults();
-            for(LLResultTypes.FiducialResult f : fiducialResults){
-                ID_Code = f.getFiducialId();
-                tx = f.getTargetXDegrees();
-                ty = f.getTargetYDegrees();
+    // 假設相機鏡頭距離砲台旋轉中心的半徑為 R 英吋（若幾乎在軸心上可設為 0）
+    final double TURRET_CAMERA_RADIUS_INCH = 1.0;
 
-                telemetry.addData("ID",ID_Code);
-                telemetry.update();
+    private void updateOdoWithVision() {
+        // 1. 告訴 Limelight 相機目前在場地上的真實朝向（底盤角度 + 砲台角度）
+        double cameraFieldYaw = heading + currentTurretAngle;
+        Camera.updateRobotOrientation(cameraFieldYaw);
+
+        LLResult result = Camera.getLatestResult();
+        // 2. 只要看到 Hive 上四顆 Tag 中的任一顆，result.isValid() 就會是 true
+        if (result != null && result.isValid()) {
+            Pose3D mt2Pose = result.getBotpose_MT2();
+            if (mt2Pose != null && result.getFiducialResults().size() > 0) {
+                // Limelight Pose3D 預設單位是「公尺」，乘以 39.3701 轉成你程式用的「英吋」
+                double camX = mt2Pose.getPosition().x * 39.3701;
+                double camY = mt2Pose.getPosition().y * 39.3701;
+
+                // 若相機有偏離旋轉中心，扣掉偏心向量還原成車體中心座標
+                double rad = Math.toRadians(cameraFieldYaw);
+                double robotX = camX - TURRET_CAMERA_RADIUS_INCH * Math.cos(rad);
+                double robotY = camY - TURRET_CAMERA_RADIUS_INCH * Math.sin(rad);
+
+                // 3. 用視覺絕對座標校正 Pinpoint Odometry（保留 Pinpoint 原本精準的 heading）
+                pinpointDriver.setPosition(new Pose2D(DistanceUnit.INCH, robotX, robotY, AngleUnit.DEGREES, heading));
+                x = robotX;
+                y = robotY;
             }
-
         }
     }
 
@@ -198,6 +215,7 @@ public class AUTO_AIM_LimeLight extends LinearOpMode {
         pidTimer.reset();
         while(opModeIsActive()){
             Math_Odo();
+            updateOdoWithVision();
             drive();
             AimMode_Logic();
             targetTurretAngle = calcTurretTarget();
